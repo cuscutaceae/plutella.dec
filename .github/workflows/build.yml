@@ -1,0 +1,75 @@
+name: Build binaries
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.artifact }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+            artifact: plutella_dec-windows-amd64
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            artifact: plutella_dec-linux-amd64
+          - runner: ubuntu-24.04
+            target: i686-unknown-linux-gnu
+            artifact: plutella_dec-linux-x86
+          - runner: ubuntu-24.04
+            target: aarch64-linux-android
+            artifact: plutella_dec-android-aarch64
+    env:
+      RUST_TARGET: ${{ matrix.target }}
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install stable Rust and target
+        run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
+
+      - name: Install 32-bit Linux linker support
+        if: matrix.target == 'i686-unknown-linux-gnu'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-multilib
+
+      - name: Configure Android NDK linker
+        if: matrix.target == 'aarch64-linux-android'
+        shell: bash
+        run: |
+          linker="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang"
+          test -x "$linker"
+          echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$linker" >> "$GITHUB_ENV"
+
+      - name: Build release binary
+        run: cargo +stable build --locked --release --bin plutella_dec --target ${{ matrix.target }}
+
+      - name: Stage Windows executable
+        if: runner.os == 'Windows'
+        run: |
+          New-Item -ItemType Directory -Path dist
+          Copy-Item "target/$env:RUST_TARGET/release/plutella_dec.exe" dist/
+
+      - name: Package executable with Unix permissions
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          mkdir -p dist
+          tar -cf dist/plutella_dec.tar -C "target/$RUST_TARGET/release" plutella_dec
+
+      - name: Upload binary
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/
+          if-no-files-found: error
