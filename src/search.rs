@@ -5,7 +5,7 @@ use fARM64::{
     Operand::{ImmLogical, ImmShiftedMove},
 };
 
-use crate::elf::ElfLoad;
+use crate::{elf::ElfLoad, visual::print_matrix};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -15,11 +15,15 @@ pub enum Error {
     NotFound,
 }
 
-pub fn search_for_metadata_dec_jp(file: &[u8], elf_load: &[ElfLoad]) -> Result<[u8; 128], Error> {
+pub fn search_for_metadata_dec_jp(
+    file: &[u8],
+    elf_load: &[ElfLoad],
+) -> Result<Vec<[u8; 128]>, Error> {
     tracing::info!("[*] searching metadata decryption (jp)");
+    let mut results = Vec::new();
     let mut dec = Decoder::new(file, 0x0, DecoderOptions::default());
     for (i, segment) in elf_load.iter().enumerate() {
-        tracing::info!("[*]   searching segment #{i}: {segment}");
+        tracing::debug!("[*]   searching segment #{i}: {segment}");
         dec.set_position(usize::try_from(segment.file_offset)?);
         dec.set_ip(segment.virtual_addr);
         let mut detect_adrp_base_op = None;
@@ -76,26 +80,41 @@ pub fn search_for_metadata_dec_jp(file: &[u8], elf_load: &[ElfLoad]) -> Result<[
                     if end > file.len() {
                         continue;
                     }
-                    tracing::info!(
-                        "[+]   found key array at 0x{:08x}, ip: 0x{:08x}",
-                        addr,
-                        inst.ip()
-                    );
-                    return Ok(*file[addr..end].as_chunks::<128>().0.first().unwrap());
+                    if let Some(result) = file[addr..end].first_chunk::<128>() {
+                        tracing::info!(
+                            "[+] found key array #{} at 0x{:08x}, ip: 0x{:08x}",
+                            results.len(),
+                            addr,
+                            inst.ip()
+                        );
+                        print_matrix(result);
+                        results.push(*result);
+                        pattern_pos_found = false;
+                    }
                 }
                 _ => {}
             }
         }
     }
-    tracing::error!(r#"[-]   target not found! check your input, JP variant needs "libil2cpp.so""#);
-    Err(Error::NotFound)
+    if results.is_empty() {
+        tracing::error!(
+            r#"[-]   target not found! check your input, JP variant needs "libil2cpp.so""#
+        );
+        Err(Error::NotFound)
+    } else {
+        Ok(results)
+    }
 }
 
-pub fn search_for_metadata_dec_cn(file: &[u8], elf_load: &[ElfLoad]) -> Result<[u8; 512], Error> {
+pub fn search_for_metadata_dec_cn(
+    file: &[u8],
+    elf_load: &[ElfLoad],
+) -> Result<Vec<[u8; 512]>, Error> {
     tracing::info!("[*] searching metadata decryption (cn)");
+    let mut results = Vec::new();
     let mut dec = Decoder::new(file, 0x0, DecoderOptions::default());
     for (i, segment) in elf_load.iter().enumerate() {
-        tracing::info!("[*]   searching segment #{i}: {segment}");
+        tracing::debug!("[*]   searching segment #{i}: {segment}");
         dec.set_position(usize::try_from(segment.file_offset)?);
         dec.set_ip(segment.virtual_addr);
         let mut adrp_base_op = None;
@@ -111,22 +130,23 @@ pub fn search_for_metadata_dec_cn(file: &[u8], elf_load: &[ElfLoad]) -> Result<[
                     adrp_base_op = Some(imm);
                     adrp_offset.take();
                 }
-                Mnemonic::And if let Some(adrp_offset) = adrp_offset => {
+                Mnemonic::And if let Some(offset) = adrp_offset => {
                     let ImmLogical(imm) = inst.op(2) else {
                         continue;
                     };
                     if imm == 0xffff_ff80 {
-                        let Some(result) =
-                            file[usize::try_from(adrp_offset)?..].first_chunk::<512>()
-                        else {
-                            continue;
-                        };
-                        tracing::info!(
-                            "[+]   found key array at 0x{:08x}, ip: 0x{:08x}",
-                            adrp_offset,
-                            inst.ip()
-                        );
-                        return Ok(*result);
+                        adrp_offset.take();
+                        if let Some(result) = file[usize::try_from(offset)?..].first_chunk::<512>()
+                        {
+                            tracing::info!(
+                                "[+] found key array #{} at 0x{:08x}, ip: 0x{:08x}",
+                                results.len(),
+                                offset,
+                                inst.ip()
+                            );
+                            print_matrix(result);
+                            results.push(*result);
+                        }
                     }
                 }
                 Mnemonic::Add if let Some(adrp_imm) = adrp_base_op => {
@@ -143,10 +163,14 @@ pub fn search_for_metadata_dec_cn(file: &[u8], elf_load: &[ElfLoad]) -> Result<[
             }
         }
     }
-    tracing::error!(
-        r#"[-]   target not found! check your input, CN variant needs "libhhld-rt.so""#
-    );
-    Err(Error::NotFound)
+    if results.is_empty() {
+        tracing::error!(
+            r#"[-]   target not found! check your input, CN variant needs "libhhld-rt.so""#
+        );
+        Err(Error::NotFound)
+    } else {
+        Ok(results)
+    }
 }
 
 fn adrl_offset(elf_load: &[ElfLoad], adrp_imm: u64, add_imm: u16, lsl: u8) -> Option<u64> {

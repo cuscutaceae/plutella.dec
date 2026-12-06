@@ -6,7 +6,6 @@ use crate::{
     decrypt::{decrypt_cn, decrypt_jp},
     elf::{ElfLoad, get_segments},
     search::{search_for_metadata_dec_cn, search_for_metadata_dec_jp},
-    visual::print_matrix,
 };
 
 mod decrypt;
@@ -16,6 +15,7 @@ mod visual;
 
 use std::path::PathBuf;
 
+use anyhow::bail;
 use clap::{ArgAction, Parser, ValueEnum};
 use tracing_subscriber::filter::LevelFilter;
 
@@ -83,7 +83,7 @@ fn main() {
         .with_ansi(false)
         .with_writer(std::io::stderr)
         .init();
-    let il2cpp_file = fs::read(&args.so_file)
+    let so_file = fs::read(&args.so_file)
         .unwrap_or_else(|_| panic!("no file found: {}", args.so_file.to_string_lossy()));
     let global_metadata_file = fs::read(&args.global_metadata_file_input).unwrap_or_else(|_| {
         panic!(
@@ -91,6 +91,10 @@ fn main() {
             args.global_metadata_file_input.to_string_lossy()
         )
     });
+    assert!(
+        !args.global_metadata_file_output.is_dir(),
+        "choose a file as output rather than a directory"
+    );
     tracing::info!(r"         _       _       _ _            _             ");
     tracing::info!(r"   _ __ | |_   _| |_ ___| | | __ _   __| | ___  ___   ");
     tracing::info!(r"  | '_ \| | | | | __/ _ \ | |/ _` | / _` |/ _ \/ __|  ");
@@ -99,7 +103,15 @@ fn main() {
     tracing::info!(r"  |_| qxalaris nofyso  v0.1.0                         ");
     tracing::info!(r" Source: https://github.com/cuscutaceae/plutella.dec  ");
     tracing::info!("");
-    if let Err(e) = start(&il2cpp_file, &global_metadata_file, &args) {
+    if let Err(e) = start(
+        args.so_file
+            .file_name()
+            .and_then(|it| it.to_str())
+            .unwrap_or_default(),
+        &so_file,
+        &global_metadata_file,
+        &args,
+    ) {
         tracing::error!("{e}");
         exit(-1);
     } else {
@@ -107,7 +119,12 @@ fn main() {
     }
 }
 
-fn start(so_file: &[u8], global_metadata_file: &[u8], args: &Args) -> anyhow::Result<()> {
+fn start(
+    so_file_name: &str,
+    so_file: &[u8],
+    global_metadata_file: &[u8],
+    args: &Args,
+) -> anyhow::Result<()> {
     let loads = get_segments(so_file)?;
     tracing::info!("[*] variant: {:?}", args.variant);
     tracing::debug!("[*] segments:");
@@ -115,8 +132,14 @@ fn start(so_file: &[u8], global_metadata_file: &[u8], args: &Args) -> anyhow::Re
         tracing::debug!("[*]   #{i}: {segment}");
     }
     let result = match args.variant {
-        Variant::JP => sim_jp(so_file, global_metadata_file, &loads)?,
-        Variant::CN => sim_cn(so_file, global_metadata_file, &loads, args.force)?,
+        Variant::JP => sim_jp(so_file_name, so_file, global_metadata_file, &loads)?,
+        Variant::CN => sim_cn(
+            so_file_name,
+            so_file,
+            global_metadata_file,
+            &loads,
+            args.force,
+        )?,
     };
     let output = &args.global_metadata_file_output;
     tracing::info!(
@@ -129,24 +152,58 @@ fn start(so_file: &[u8], global_metadata_file: &[u8], args: &Args) -> anyhow::Re
 }
 
 fn sim_jp(
+    so_file_name: &str,
     il2cpp_file: &[u8],
     global_metadata_file: &[u8],
     loads: &[ElfLoad],
 ) -> anyhow::Result<Vec<u8>> {
+    if so_file_name.starts_with("libhhld-rt") {
+        tracing::warn!(
+            r#"[!] you seem to have chosen a wrong file, JP variant needs "libil2cpp.so", this run may fail"#
+        );
+    }
     let metadata_key = search_for_metadata_dec_jp(il2cpp_file, loads)?;
-    print_matrix(&metadata_key);
-    let decrypted = decrypt_jp(&metadata_key, global_metadata_file)?;
-    Ok(decrypted)
+    for (i, key) in metadata_key.iter().enumerate() {
+        tracing::info!("[*] checking key #{i}");
+        match decrypt_jp(key, global_metadata_file) {
+            Ok(decrypted) => return Ok(decrypted),
+            Err(e) => {
+                tracing::debug!("[-] key #{i} failed: {e}");
+            }
+        }
+    }
+    tracing::error!(
+        r#"[-] failed to find valid key in {} key(s), check your input, JP variant needs "libil2cpp.so""#,
+        metadata_key.len()
+    );
+    bail!(r#"key not found, check your input, JP variant needs "libil2cpp.so""#);
 }
 
 fn sim_cn(
+    so_file_name: &str,
     hhld_file: &[u8],
     global_metadata_file: &[u8],
     loads: &[ElfLoad],
     force: bool,
 ) -> anyhow::Result<Vec<u8>> {
+    if so_file_name.starts_with("libil2cpp") {
+        tracing::warn!(
+            r#"[!] you seem to have chosen a wrong file, CN variant needs "libhhld-rt.so", this run may fail"#
+        );
+    }
     let metadata_key = search_for_metadata_dec_cn(hhld_file, loads)?;
-    print_matrix(&metadata_key);
-    let decrypted = decrypt_cn(global_metadata_file, &metadata_key, force)?;
-    Ok(decrypted)
+    for (i, key) in metadata_key.iter().enumerate() {
+        tracing::info!("[*] checking key #{i}");
+        match decrypt_cn(key, global_metadata_file, force) {
+            Ok(decrypted) => return Ok(decrypted),
+            Err(e) => {
+                tracing::debug!("[-] key #{i} failed: {e}");
+            }
+        }
+    }
+    tracing::error!(
+        r#"[-] failed to find valid key in {} key(s), check your input, CN variant needs "libhhld-rt.so""#,
+        metadata_key.len()
+    );
+    bail!(r#"key not found, check your input, CN variant needs "libhhld-rt.so""#);
 }

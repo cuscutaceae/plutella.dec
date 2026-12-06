@@ -1,3 +1,5 @@
+use std::string::FromUtf8Error;
+
 use bytemuck::{Pod, Zeroable};
 
 #[derive(Debug, thiserror::Error)]
@@ -10,6 +12,8 @@ pub enum Error {
     StringTableOutOfBounds,
     #[error("case error: {0}")]
     Cast(bytemuck::PodCastError),
+    #[error("readable check error: {0}")]
+    ReadCheckFailed(#[from] FromUtf8Error),
 }
 
 const METADATA_MAGIC: [u8; 4] = [0xAF, 0x1B, 0xB1, 0xFA];
@@ -33,12 +37,12 @@ impl MetadataHeader {
     }
 }
 
-pub fn decrypt_jp(metadata_key: &[u8], global_metadata_file: &[u8]) -> Result<Vec<u8>, Error> {
+pub fn decrypt_jp(key_bin: &[u8], global_metadata_file: &[u8]) -> Result<Vec<u8>, Error> {
     tracing::info!("[*] decrypting global-metadata.dat(jp)");
     let result = global_metadata_file
         .iter()
         .enumerate()
-        .map(|(i, it)| *it ^ metadata_key[i & 0x7F])
+        .map(|(i, it)| *it ^ key_bin[i & 0x7F])
         .collect::<Vec<_>>();
     let header =
         bytemuck::try_from_bytes::<MetadataHeader>(&result[0..HEADER_SIZE]).map_err(Error::Cast)?;
@@ -54,14 +58,18 @@ pub fn decrypt_jp(metadata_key: &[u8], global_metadata_file: &[u8]) -> Result<Ve
     }
 }
 
-pub fn decrypt_cn(input: &[u8], key_bin: &[u8; 512], force: bool) -> Result<Vec<u8>, Error> {
+pub fn decrypt_cn(
+    key_bin: &[u8; 512],
+    global_metadata_file: &[u8],
+    force: bool,
+) -> Result<Vec<u8>, Error> {
     let key = key_bin
         .as_chunks::<4>()
         .0
         .iter()
         .map(|bytes| u32::from_le_bytes(*bytes))
         .collect::<Vec<_>>();
-    let body = &input[8..];
+    let body = &global_metadata_file[8..];
     let header =
         bytemuck::try_from_bytes::<MetadataHeader>(&body[0..HEADER_SIZE]).map_err(Error::Cast)?;
     if !header.check_magic() {
@@ -94,5 +102,11 @@ pub fn decrypt_cn(input: &[u8], key_bin: &[u8; 512], force: bool) -> Result<Vec<
         let decoded = u32::from_le_bytes(*word) ^ key[key_index];
         word.copy_from_slice(&decoded.to_le_bytes());
     }
+    let test_slice = output[offset..end.max(offset + 16)]
+        .iter()
+        .filter(|it| **it == 0x0)
+        .copied()
+        .collect::<Vec<_>>();
+    let _ = String::from_utf8(test_slice)?;
     Ok(output)
 }
