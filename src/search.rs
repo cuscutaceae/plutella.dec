@@ -98,7 +98,7 @@ pub fn search_for_metadata_dec_jp(
     }
     if results.is_empty() {
         tracing::error!(
-            r#"[-]   target not found! check your input, JP variant needs "libil2cpp.so""#
+            r#"[-] target not found! check your input, JP variant needs "libil2cpp.so""#
         );
         Err(Error::NotFound)
     } else {
@@ -165,7 +165,7 @@ pub fn search_for_metadata_dec_cn(
     }
     if results.is_empty() {
         tracing::error!(
-            r#"[-]   target not found! check your input, CN variant needs "libhhld-rt.so""#
+            r#"[-] target not found! check your input, CN variant needs "libhhld-rt.so""#
         );
         Err(Error::NotFound)
     } else {
