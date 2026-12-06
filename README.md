@@ -15,8 +15,7 @@
 
 ```sh
 
-# 打开日志输出（可选）
-# export RUST_LOG="info"
+# -v 显示进度，-vv 显示详细诊断
 
 # 日服/国际服
 ./plutella_dec --variant jp --lib libil2cpp.so --input global-metadata.dat

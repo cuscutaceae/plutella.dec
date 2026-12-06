@@ -16,7 +16,8 @@ mod visual;
 
 use std::path::PathBuf;
 
-use clap::{Parser, ValueEnum};
+use clap::{ArgAction, Parser, ValueEnum};
+use tracing_subscriber::filter::LevelFilter;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum Variant {
@@ -61,13 +62,27 @@ struct Args {
     /// Force to process even metadata version is not match
     #[arg(long = "force", default_value_t = false)]
     force: bool,
+
+    /// Show progress (-v) or detailed diagnostics (-vv).
+    #[arg(short, long, action = ArgAction::Count)]
+    verbose: u8,
 }
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
-        .init();
     let args = Args::parse();
+    let level = match args.verbose {
+        0 => LevelFilter::WARN,
+        1 => LevelFilter::INFO,
+        _ => LevelFilter::DEBUG,
+    };
+    tracing_subscriber::fmt()
+        .with_max_level(level)
+        .without_time()
+        .with_target(false)
+        .with_level(false)
+        .with_ansi(false)
+        .with_writer(std::io::stderr)
+        .init();
     let il2cpp_file = fs::read(&args.so_file)
         .unwrap_or_else(|_| panic!("no file found: {}", args.so_file.to_string_lossy()));
     let global_metadata_file = fs::read(&args.global_metadata_file_input).unwrap_or_else(|_| {
@@ -94,10 +109,10 @@ fn main() {
 
 fn start(so_file: &[u8], global_metadata_file: &[u8], args: &Args) -> anyhow::Result<()> {
     let loads = get_segments(so_file)?;
-    tracing::info!("[*] Variant: {:?}", args.variant);
-    tracing::info!("[*] segments:");
+    tracing::info!("[*] variant: {:?}", args.variant);
+    tracing::debug!("[*] segments:");
     for (i, segment) in loads.iter().enumerate() {
-        tracing::info!("[*]   #{i}: {segment}");
+        tracing::debug!("[*]   #{i}: {segment}");
     }
     let result = match args.variant {
         Variant::JP => sim_jp(so_file, global_metadata_file, &loads)?,
@@ -109,7 +124,7 @@ fn start(so_file: &[u8], global_metadata_file: &[u8], args: &Args) -> anyhow::Re
         output.to_string_lossy()
     );
     fs::write(output, result)?;
-    tracing::info!("[+] write successful");
+    tracing::warn!("[+] write successful");
     Ok(())
 }
 

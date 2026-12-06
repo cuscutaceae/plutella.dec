@@ -8,6 +8,6 @@ pub fn print_matrix(key: &[u8]) {
             let _ = write!(line, "{byte:02X} ");
         }
         line += "|";
-        tracing::info!("[*] {line}");
+        tracing::debug!("[+] {line}");
     }
 }
