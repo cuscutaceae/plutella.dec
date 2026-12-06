@@ -2,6 +2,11 @@ name: Build binaries
 
 on:
   workflow_dispatch:
+    inputs:
+      upload_draft:
+        description: Upload draft
+        type: boolean
+        default: false
 
 jobs:
   build:
@@ -70,3 +75,36 @@ jobs:
           name: ${{ matrix.artifact }}
           path: dist/
           if-no-files-found: error
+
+  release-draft:
+    if: inputs.upload_draft
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download binaries
+        uses: actions/download-artifact@v8
+        with:
+          pattern: plutella_dec-*
+          path: dist
+
+      - name: Create release draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir release-assets
+          for asset in dist/plutella_dec-*/*; do
+            artifact_dir="${asset%/*}"
+            mv "$asset" "release-assets/${artifact_dir##*/}.${asset##*.}"
+          done
+
+          tag="build-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" release-assets/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --draft \
+            --title "$tag" \
+            --notes ""
